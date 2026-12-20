@@ -20,8 +20,9 @@ C library, copied into an empty (`scratch`) image of about 55 KB. Every `CALL` o
 function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled straight to
 the Linux system call.
 
-`cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `b15583a`), kept here
-so the image builds without access to that private repository.
+`cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `d914d29`), kept here
+so the image builds without access to that private repository. It is built with
+`--epoll-spin 256`: each worker polls epoll up to 256 times before it sleeps.
 
 ## Checks
 
@@ -39,11 +40,15 @@ Locally: `tests/check.sh Dockerfile pot-entry entry.txt` (needs Docker and Pytho
 
 ## Speed
 
-Measured on one 4-CPU VM with wrk on Dec 20, 2026; the details and caveats are in cobasm's
-README. With the server on one CPU and wrk on the other three: 159,000 requests/s with one
-request per write (cobol2rust 151,000, GnuCOBOL 132,000) and 1,588,000 pipelined 16 deep
-(cobol2rust 765,000, GnuCOBOL 735,000). With wrk and the server sharing two CPUs each and one
-request per write, all builds land within about 10% and this one is a little behind.
+Measured on one 4-CPU VM with wrk on Dec 20, 2026 (details and caveats in cobasm's README),
+requests per second:
+
+| setup | this entry | cobol2rust | GnuCOBOL 3.2 |
+|---|---:|---:|---:|
+| server on 1 CPU, wrk on 3 | 198,000 | 168,000 | 150,000 |
+| same, a new connection every 25 requests | 106,000 | 92,000 | 84,000 |
+| same, 16 requests per write | 1,981,000 | 862,000 | 790,000 |
+| server on 2 CPUs, wrk on the other 2 | 361,000 | 321,000 | 328,000 |
 
 ## Submitting
 

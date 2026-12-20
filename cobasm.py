@@ -1388,7 +1388,8 @@ def imm_ok(n):
 
 
 class Gen:
-    def __init__(self, parser, ws_size, image):
+    def __init__(self, parser, ws_size, image, opts=None):
+        self.opts = opts or {}
         self.p = parser
         self.ws_size = ws_size
         self.image = image
@@ -1416,14 +1417,17 @@ class Gen:
 
     def new(self, hint="L"):
         self.nlabel += 1
-        return ".%s%d" % (hint, self.nlabel)
+        return ".L%s%d" % (hint, self.nlabel)
 
-    def lit(self, data):
-        if data not in self.lits:
+    def lit(self, data, align=1):
+        key = (data, align)
+        if key not in self.lits:
             lab = "LIT%d" % len(self.lits)
-            self.lits[data] = lab
+            self.lits[key] = lab
+            if align > 1:
+                self.ro.append(".balign %d" % align)
             self.ro.append("%s:\t.byte %s" % (lab, ",".join(str(b) for b in data) or "0"))
-        return self.lits[data]
+        return self.lits[key]
 
     def err(self, msg):
         return CobolError(msg, self.line)
@@ -2073,8 +2077,33 @@ class Gen:
         if name in ("send", "recv"):
             moves += [("r8", ("imm", 0)), ("r9", ("imm", 0))]
         self.parallel_moves(moves)
-        self.e("movl $%d, %%eax" % nr)
-        self.e("syscall")
+        if name == "epoll_wait" and self.opts.get("epoll_spin"):
+            # poll a few times before sleeping: a server that drains its
+            # events quickly then skips the sleep and wake-up that would
+            # follow (the result is the same as one blocking call)
+            last = self.new("ew")
+            done = self.new("ewd")
+            top = self.new("ews")
+            self.e("movq %r10, %rbx")
+            self.e("testq %rbx, %rbx")
+            self.e("je %s" % last)
+            self.e("movl $%d, %%ebp" % self.opts["epoll_spin"])
+            self.label(top)
+            self.e("xorl %r10d, %r10d")
+            self.e("movl $232, %eax")
+            self.e("syscall")
+            self.e("testq %rax, %rax")
+            self.e("jne %s" % done)
+            self.e("decl %ebp")
+            self.e("jne %s" % top)
+            self.e("movq %rbx, %r10")
+            self.label(last)
+            self.e("movl $232, %eax")
+            self.e("syscall")
+            self.label(done)
+        else:
+            self.e("movl $%d, %%eax" % nr)
+            self.e("syscall")
         if post == "affinity":
             # the C library zeroes the rest of the mask and returns 0
             done = self.new("af")
@@ -2184,6 +2213,8 @@ class Gen:
             self.e("jmp %s" % ltop)
             self.label(lbrk)
             return
+        if inline and kind == "until" and not st["after"] and self.scan_loop(st):
+            return
         pins = self.pin_loop(st) if inline else []
         if kind == "varying":
             pool = self.mkpool()
@@ -2213,11 +2244,137 @@ class Gen:
         self.label(lbrk)
         self.unpin(pins)
 
+    # --- scans: PERFORM UNTIL X(V:1) = c OR ... ADD 1 TO V, 16 bytes at a time
+    def byte_const(self, e):
+        if e[0] == "str" and len(e[1]) == 1:
+            return e[1][0]
+        if e[0] == "fig" and len(e[1]) == 1:
+            return e[1][0]
+        if e[0] == "ref":
+            it = e[1]["item"]
+            if it.kind != "bin" and it.const is not None and len(it.const) == 1 \
+                    and not e[1]["subs"] and e[1]["rs"] is None:
+                return it.const[0]
+        return None
+
+    def scan_loop(self, st):
+        body = st["body"]
+        if len(body) != 1 or body[0]["op"] != "add" or body[0]["sign"] != 1 \
+                or len(body[0]["dst"]) != 1 or self.const(body[0]["expr"]) != 1:
+            return False
+        vref = body[0]["dst"][0]
+        v = vref["item"]
+        if v.kind != "bin" or v.size not in (4, 8) or vref["subs"] or vref["rs"] is not None:
+            return False
+        terms = []
+
+        def flat(c):
+            if c[0] == "or":
+                flat(c[1])
+                flat(c[2])
+            else:
+                terms.append(c)
+        flat(st["cond"])
+        chars = []
+        limit = None
+        target = None
+
+        def is_v(e):
+            return e[0] == "ref" and e[1]["item"] is v and not e[1]["subs"] and e[1]["rs"] is None
+
+        def uses_v(e):
+            if isinstance(e, dict):
+                return e.get("item") is v or any(uses_v(x) for x in e.values())
+            if isinstance(e, (list, tuple)):
+                return any(uses_v(x) for x in e)
+            return False
+
+        for t in terms:
+            if t[0] != "rel":
+                return False
+            _, op, a, b = t
+            if op == ">" and is_v(a) and self.is_numeric(b) and not uses_v(b) and limit is None:
+                limit = b
+                continue
+            if op != "=":
+                return False
+            if self.byte_const(a) is not None:
+                a, b = b, a
+            c = self.byte_const(b)
+            if c is None or a[0] != "ref":
+                return False
+            r = a[1]
+            it = r["item"]
+            if it.kind == "bin" or r["subs"] or r["rs"] is None or not is_v(r["rs"]) \
+                    or r["rl"] is None or self.const(r["rl"]) != 1:
+                return False
+            if target is None:
+                target = it
+            elif target is not it:
+                return False
+            if c not in chars:
+                chars.append(c)
+        if target is None or not 1 <= len(chars) <= 4:
+            return False
+        # base: the address of X(V:1) is base + V
+        pool = self.mkpool()
+        vv = self.ev(("ref", vref), pool, want_reg=True)
+        cur = vv[1]
+        lim = None
+        done = self.new("scand")
+        found = self.new("scanf")
+        top = self.new("scan")
+        base = "WS+%d" % (target.offset - 1)
+        if limit is not None:
+            lv = self.ev(limit, pool, want_reg=True)
+            lim = lv[1]
+            # V past the limit already: the loop does not run
+            self.e("cmpq %%%s, %%%s" % (lim, cur))
+            self.e("jg %s" % done)
+            self.e("incq %%%s" % lim)  # the first V that stops the loop
+        p = pool.take()
+        self.e("leaq %s(%%%s), %%%s" % (base, cur, p))
+        consts = [self.lit(bytes([c]) * 16, 16) for c in chars]
+        self.label(top)
+        self.e("movdqu (%%%s), %%xmm0" % p)
+        for k, lab in enumerate(consts):
+            dst = "%%xmm%d" % (k + 1)
+            self.e("movdqa %%xmm0, %s" % dst)
+            self.e("pcmpeqb %s(%%rip), %s" % (lab, dst))
+        for k in range(2, len(consts) + 1):
+            self.e("por %%xmm%d, %%xmm1" % k)
+        self.e("pmovmskb %xmm1, %eax")
+        self.e("testl %eax, %eax")
+        self.e("jne %s" % found)
+        self.e("addq $16, %%%s" % p)
+        if lim is not None:
+            # stop once a whole block lies past the limit
+            t = pool.take()
+            self.e("leaq %s(%%%s), %%%s" % (base, lim, t))
+            self.e("cmpq %%%s, %%%s" % (t, p))
+            pool.give(t)
+            self.e("jle %s" % top)
+            self.e("movq %%%s, %%%s" % (lim, cur))
+            self.e("jmp %s" % done)
+        else:
+            self.e("jmp %s" % top)
+        self.label(found)
+        self.e("bsfl %eax, %eax")
+        self.e("addq %%rax, %%%s" % p)
+        self.e("movq %%%s, %%%s" % (p, cur))
+        self.e("subq $%s, %%%s" % (base, cur))
+        if lim is not None:
+            self.e("cmpq %%%s, %%%s" % (lim, cur))
+            self.e("cmovgq %%%s, %%%s" % (lim, cur))
+        self.label(done)
+        self.store_num(vref, ("reg", cur), pool)
+        return True
+
     # --- loops keep their counters in registers
     PIN_REGS = ["r12", "r13", "r14", "r15", "rbx", "rbp"]
     LEAVES = {"call", "exit_para", "stop"}
 
-    def pin_loop(self, st):
+    def pin_loop(self, st, leaves=None):
         """Put the loop's binary 01-level items in registers while it runs.
 
         Only for loops that call nothing and cannot leave except through
@@ -2231,7 +2388,8 @@ class Gen:
                 if "item" in x and "subs" in x:
                     refs.append(x)
                 op = x.get("op")
-                if op in self.LEAVES or (op == "perform" and x.get("target")):
+                if op in (self.LEAVES if leaves is None else leaves) or \
+                        (op == "perform" and x.get("target")):
                     ok[0] = False
                 for key in ("dst", "var", "rem"):
                     t = x.get(key)
@@ -2538,8 +2696,12 @@ class Gen:
             self.label(self.para_label(name))
             self.para_end = self.new("end")
             self.line = line
+            # a paragraph that calls nothing keeps its counters in registers;
+            # EXIT PARAGRAPH reaches the store-back at its end, STOP RUN needs none
+            pins = self.pin_loop({"op": "para", "body": stmts}, leaves={"call"})
             self.gen_stmts(stmts)
             self.label(self.para_end)
+            self.unpin(pins)
             self.e("ret")
         self.emit_helpers()
         tail = ["", ".section .rodata", ".balign 16"] + self.ro
@@ -2804,14 +2966,14 @@ _cob_dnum:
 # driver
 # ---------------------------------------------------------------------------
 
-def compile_source(text, free=False):
+def compile_source(text, free=False, opts=None):
     lines = read_source(text, free)
     toks = tokenize(lines)
     p = Parser(toks)
     p.parse()
     size, image = finish_items(p)
     find_constants(p, image)
-    g = Gen(p, size, image)
+    g = Gen(p, size, image, opts)
     return g.generate()
 
 
@@ -2821,12 +2983,14 @@ def main(argv=None):
     ap.add_argument("-o", dest="output")
     ap.add_argument("-S", action="store_true", help="write the assembly and stop")
     ap.add_argument("--free", action="store_true", help="free-format source")
+    ap.add_argument("--epoll-spin", type=int, default=0, metavar="N",
+                    help="CALL \"epoll_wait\" polls up to N times before it sleeps (default 0)")
     ap.add_argument("--version", action="version", version="cobasm " + __version__)
     a = ap.parse_args(argv)
     with open(a.source, encoding="latin-1") as f:
         text = f.read()
     try:
-        asm = compile_source(text, a.free)
+        asm = compile_source(text, a.free, {"epoll_spin": a.epoll_spin})
     except CobolError as ex:
         where = ":%d" % ex.line if ex.line else ""
         print("%s%s: error: %s" % (a.source, where, ex), file=sys.stderr)
