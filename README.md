@@ -1,0 +1,55 @@
+# http-arena-cobasm
+
+An entry for the [HTTP Arena](https://http-arena.com) December Hackathon, built with
+**cobasm**, a COBOL compiler that writes x86-64 assembly. Private until the hackathon's
+results are out.
+
+The server is an HTCPCP ([RFC 2324](https://www.rfc-editor.org/rfc/rfc2324)) coffee pot on
+port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the same source as every other cobolverse
+entry, so the compilers race on equal code.
+
+## Status
+
+Builds and passes every hackathon check (437 of 437 locally). Its answers match the GnuCOBOL
+3.2 build byte for byte: 2,010 in CI, and 22,060 over six seeds when tested by hand.
+
+## How it is built
+
+`pot.cbl` → `cobasm.py` → x86-64 assembly → `as` and `ld` → one 33 KB static binary with no
+C library, copied into an empty (`scratch`) image of about 55 KB. Every `CALL` of a C library
+function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled straight to
+the Linux system call.
+
+`cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `b15583a`), kept here
+so the image builds without access to that private repository.
+
+## Checks
+
+`.github/workflows/ci.yml` runs on every push:
+
+1. builds the GnuCOBOL 3.2 reference (`reference/Dockerfile`) and runs the hackathon's own
+   validator (`tests/htcpcp.py`, vendored from HttpArena) against it;
+2. builds this entry (`Dockerfile`) and runs the same validator;
+3. sends both pots the same 2,010 requests (`tests/record.py`, some pipelined) and diffs the
+   answers byte for byte;
+4. times both with wrk for 10 seconds (`tests/bench.sh`), a rough comparison on a shared
+   4-CPU runner, shown in the run's summary.
+
+Locally: `tests/check.sh Dockerfile pot-entry entry.txt` (needs Docker and Python 3).
+
+## Speed
+
+Measured on one 4-CPU VM with wrk on Dec 20, 2026; the details and caveats are in cobasm's
+README. With the server on one CPU and wrk on the other three: 159,000 requests/s with one
+request per write (cobol2rust 151,000, GnuCOBOL 132,000) and 1,588,000 pipelined 16 deep
+(cobol2rust 765,000, GnuCOBOL 735,000). With wrk and the server sharing two CPUs each and one
+request per write, all builds land within about 10% and this one is a little behind.
+
+## Submitting
+
+Not submitted. The hackathon takes a folder `frameworks/<name>/` in a pull request to
+[http-arena/HttpArena](https://github.com/http-arena/HttpArena) with this `Dockerfile`,
+`pot.cbl` and [`meta.json`](meta.json), before 2026-12-31 18:00 UTC. A pull request is
+public; to keep the code private until the results, the rules allow a Dockerfile that is one
+`FROM` line naming a public image pinned by digest, with the source made public by
+2027-01-01.
