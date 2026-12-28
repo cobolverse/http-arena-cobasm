@@ -31,8 +31,9 @@ so the image builds without access to that private repository. It is built with
 1. builds the GnuCOBOL 3.2 reference (`reference/Dockerfile`) and runs the hackathon's own
    validator (`tests/htcpcp.py`, vendored from HttpArena) against it;
 2. builds this entry (`Dockerfile`) and runs the same validator;
-3. sends both pots the same 2,010 requests (`tests/record.py`, some pipelined) and diffs the
-   answers byte for byte;
+3. sends both pots the same 2,010 requests (`tests/record.py`, some pipelined) and 110 odd
+   connections (`tests/edge.py`: split, pipelined and broken requests), and diffs the answers
+   byte for byte;
 4. times both with wrk for 10 seconds (`tests/bench.sh`), a rough comparison on a shared
    4-CPU runner, shown in the run's summary.
 
@@ -58,3 +59,18 @@ Not submitted. The hackathon takes a folder `frameworks/<name>/` in a pull reque
 public; to keep the code private until the results, the rules allow a Dockerfile that is one
 `FROM` line naming a public image pinned by digest, with the source made public by
 2027-01-01.
+
+## Submitting to HTTP Arena
+
+`arena/pot-cobasm/` is the folder that goes into a fork of HttpArena as
+`frameworks/pot-cobasm/`: `meta.json` and a one-line `Dockerfile` that starts `FROM` the
+published image pinned by digest, so the source stays private until the results.
+
+1. Run this workflow by hand (Actions, ci, Run workflow) with **publish** ticked. It pushes
+   `ghcr.io/cobolverse/pot-cobasm:hackathon` and prints its digest in the run's summary.
+2. Make the package public (it starts private, like this repository), so the bench host can pull it.
+3. Put the digest in `arena/pot-cobasm/Dockerfile`, copy the folder to the fork as
+   `frameworks/pot-cobasm/`, push a branch, open the pull request with *Allow edits from
+   maintainers* ticked, and comment `/benchmark -f pot-cobasm`.
+4. Make this repository and `cobolverse/cobasm` public, and link them in the pull request,
+   before the results on Jan 1, or the entry isn't ranked.
