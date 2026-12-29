@@ -6,7 +6,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY cobasm.py pot.cbl ./
-RUN python3 cobasm.py pot.cbl --epoll-spin 256 -o pot
+RUN python3 cobasm.py pot.cbl -o pot
 
 FROM scratch
 COPY --from=build /src/pot /pot
