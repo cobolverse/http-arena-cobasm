@@ -388,7 +388,7 @@
 
        ACCEPT-SOME.
            MOVE 0 TO AK
-           PERFORM UNTIL AK >= 4
+           PERFORM UNTIL AK >= 1
                CALL "accept4" USING BY VALUE LFD BY VALUE K-ZERO
                     BY VALUE K-ZERO BY VALUE K-NONBLOCK
                     RETURNING NFD

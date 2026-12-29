@@ -6,7 +6,8 @@ results are out.
 
 The server is an HTCPCP ([RFC 2324](https://www.rfc-editor.org/rfc/rfc2324)) coffee pot on
 port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the same source as every other cobolverse
-entry, so the compilers race on equal code.
+entry but for one line: it accepts one connection per listener event (the others take up to
+four), as pot-cobol does, which measured faster on a fully loaded server.
 
 ## Status
 
@@ -21,8 +22,8 @@ function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled 
 the Linux system call.
 
 `cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `d914d29`), kept here
-so the image builds without access to that private repository. It is built with
-`--epoll-spin 256`: each worker polls epoll up to 256 times before it sleeps.
+so the image builds on its own. It is built without `--epoll-spin`: on the bench host every
+CPU is busy, and polling epoll before sleeping only spent CPU there.
 
 ## Checks
 
