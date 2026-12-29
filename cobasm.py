@@ -1341,7 +1341,8 @@ SYSCALLS = {
     "exit": (231, 1, "libc"), "_exit": (231, 1, "libc"),
     "epoll_wait": (232, 4, "libc"), "epoll_ctl": (233, 4, "libc"),
     "epoll_create1": (291, 1, "libc"), "accept4": (288, 4, "libc"),
-    "sched_getaffinity": (204, 3, "affinity"), "sched_yield": (24, 0, "libc"),
+    "sched_getaffinity": (204, 3, "affinity"), "sched_setaffinity": (203, 3, "libc"),
+    "sched_yield": (24, 0, "libc"),
     "writev": (20, 3, "libc"), "dup2": (33, 2, "libc"), "pipe": (22, 1, "libc"),
     "nanosleep": (35, 2, "libc"), "time": (201, 1, "libc"),
 }

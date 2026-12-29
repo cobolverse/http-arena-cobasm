@@ -5,9 +5,23 @@ An entry for the [HTTP Arena](https://http-arena.com) December Hackathon, built 
 results are out.
 
 The server is an HTCPCP ([RFC 2324](https://www.rfc-editor.org/rfc/rfc2324)) coffee pot on
-port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the same source as every other cobolverse
-entry but for one line: it accepts one connection per listener event (the others take up to
-four), as pot-cobol does, which measured faster on a fully loaded server.
+port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the cobolverse pot. It accepts one
+connection per listener event (the others take up to four), as pot-cobol does.
+
+## Server settings (departures from the defaults)
+
+- **One process per allowed CPU, pinned.** The first process reads its affinity mask
+  (`sched_getaffinity`), forks one worker per further CPU, and each worker pins itself to one
+  CPU of that mask (`sched_setaffinity`), so workers don't move between cores.
+- **Per-worker listener.** Each worker binds its own `0.0.0.0:8080` socket with
+  `SO_REUSEADDR`, `SO_REUSEPORT`, `TCP_NODELAY` and `TCP_DEFER_ACCEPT` (1 second), backlog
+  65535, so the kernel spreads connections over the workers and wakes a listener once a
+  request has arrived.
+- **First read before epoll.** A new connection is read and answered at once, then added to
+  the worker's level-triggered epoll set. A socket epoll reports as errored or hung up is
+  closed without a read.
+- **Every answer computed per request.** Status line, headers, `Content-Length` and body are
+  built for each request from its own bytes; the 406 menu is joined for each answer.
 
 ## Status
 
@@ -22,7 +36,8 @@ function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled 
 the Linux system call.
 
 `cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `d914d29`), kept here
-so the image builds on its own. It is built without `--epoll-spin`: on the bench host every
+so the image builds on its own, with one addition: `sched_setaffinity` in its table of system
+calls. It is built without `--epoll-spin`: on the bench host every
 CPU is busy, and polling epoll before sleeping only spent CPU there.
 
 ## Checks
