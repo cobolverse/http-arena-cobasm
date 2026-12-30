@@ -1,3 +1,7 @@
 *
 !pot.cbl
 !cobasm.py
+!tests/
+tests/*
+!tests/compiler-opt.cbl
+!tests/compiler-opt.expected
