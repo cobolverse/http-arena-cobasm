@@ -2141,6 +2141,8 @@ class Gen:
             self.label(lelse)
 
     def g_evaluate(self, st):
+        if self.opts.get("dense_evaluate") and self.g_dense_evaluate(st):
+            return
         subj = st["subj"]
         lend = self.new("esac")
         for objs, body in st["whens"]:
@@ -2161,6 +2163,65 @@ class Gen:
             self.e("jmp %s" % lend)
             self.label(lnext)
         self.label(lend)
+
+    def g_dense_evaluate(self, st):
+        """Compile dense, disjoint integer WHEN literals to a jump table.
+
+        Ranges, ANY, NOT, nonconstant expressions and overlapping values use
+        the normal ordered comparison path. The subject is restricted to
+        a numeric data item, and the table is bounded in size.
+        """
+        subj = st["subj"]
+        if subj[0] != "ref" or not self.is_numeric(subj):
+            return False
+        values = {}
+        default = None
+        bodies = []
+        for objs, body in st["whens"]:
+            label = self.new("densewhen")
+            if objs is None:
+                if default is not None:
+                    return False
+                default = label
+            else:
+                if default is not None:
+                    return False
+                for obj in objs:
+                    if obj[0] != "val" or obj[1] or obj[3] is not None:
+                        return False
+                    if not self.is_numeric(obj[2]):
+                        return False
+                    val = self.const(obj[2])
+                    if val is None or val in values or not imm_ok(val):
+                        return False
+                    values[val] = label
+            bodies.append((label, body))
+        if len(values) < 4:
+            return False
+        lo, hi = min(values), max(values)
+        span = hi - lo + 1
+        if span > 256 or len(values) * 2 < span:
+            return False
+        done = self.new("denseend")
+        default = default or done
+        table = self.new("densetable")
+        self.ro.append(".balign 8")
+        self.ro.append(table + ":")
+        self.ro.extend(".quad " + values.get(n, default) for n in range(lo, hi + 1))
+        pool = self.mkpool()
+        v = self.ev(subj, pool, want_reg=True)[1]
+        if lo:
+            self.e("subq $%d, %%%s" % (lo, v))
+        # Unsigned comparison also rejects values below lo after subtraction.
+        self.e("cmpq $%d, %%%s" % (span - 1, v))
+        self.e("ja %s" % default)
+        self.e("jmp *%s(,%%%s,8)" % (table, v))
+        for label, body in bodies:
+            self.label(label)
+            self.gen_stmts(body)
+            self.e("jmp %s" % done)
+        self.label(done)
+        return True
 
     def when_cond(self, subj, obj):
         if obj[0] == "any":
@@ -2966,6 +3027,50 @@ _cob_dnum:
 # driver
 # ---------------------------------------------------------------------------
 
+def inline_leaf_paragraphs(p, max_statements=24):
+    """Inline small, non-recursive PERFORM-once paragraphs at AST level.
+
+    External CALLs, paragraph calls, paragraph/program exits and STOP RUN
+    remain out-of-line. Wrapping in a single-iteration inline PERFORM keeps
+    the scope of an existing EXIT PERFORM separate from the caller.
+    """
+    def walk(x):
+        if isinstance(x, dict):
+            yield x
+            for v in x.values():
+                yield from walk(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                yield from walk(v)
+
+    candidates = {}
+    for name, body, line, sec in p.paras:
+        if body is None:
+            continue
+        stmts = [d for d in walk(body) if "op" in d]
+        if not stmts or len(stmts) > max_statements:
+            continue
+        if any(d["op"] in ("call", "exit_para", "stop") or
+               (d["op"] == "perform" and d.get("target")) for d in stmts):
+            continue
+        candidates[name] = body
+
+    def transform(x):
+        if isinstance(x, dict):
+            if (x.get("op") == "perform" and x.get("kind") == "once" and
+                    x.get("target") in candidates):
+                return {**x, "target": None, "body": candidates[x["target"]]}
+            return {k: transform(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [transform(v) for v in x]
+        if isinstance(x, tuple):
+            return tuple(transform(v) for v in x)
+        return x
+
+    p.paras = [(name, transform(body), line, sec)
+               for name, body, line, sec in p.paras]
+
+
 def compile_source(text, free=False, opts=None):
     lines = read_source(text, free)
     toks = tokenize(lines)
@@ -2973,6 +3078,8 @@ def compile_source(text, free=False, opts=None):
     p.parse()
     size, image = finish_items(p)
     find_constants(p, image)
+    if opts and opts.get("inline_leaves"):
+        inline_leaf_paragraphs(p)
     g = Gen(p, size, image, opts)
     return g.generate()
 
@@ -2985,12 +3092,16 @@ def main(argv=None):
     ap.add_argument("--free", action="store_true", help="free-format source")
     ap.add_argument("--epoll-spin", type=int, default=0, metavar="N",
                     help="CALL \"epoll_wait\" polls up to N times before it sleeps (default 0)")
+    ap.add_argument("--dense-evaluate", action="store_true",
+                    help="lower dense integer EVALUATE to bounded jump tables")
+    ap.add_argument("--inline-leaves", action="store_true",
+                    help="inline small leaf PERFORM paragraphs")
     ap.add_argument("--version", action="version", version="cobasm " + __version__)
     a = ap.parse_args(argv)
     with open(a.source, encoding="latin-1") as f:
         text = f.read()
     try:
-        asm = compile_source(text, a.free, {"epoll_spin": a.epoll_spin})
+        asm = compile_source(text, a.free, {"epoll_spin": a.epoll_spin, "dense_evaluate": a.dense_evaluate, "inline_leaves": a.inline_leaves})
     except CobolError as ex:
         where = ":%d" % ex.line if ex.line else ""
         print("%s%s: error: %s" % (a.source, where, ex), file=sys.stderr)

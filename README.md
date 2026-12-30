@@ -5,9 +5,8 @@ An entry for the [HTTP Arena](https://http-arena.com) December Hackathon, built 
 results are out.
 
 The server is an HTCPCP ([RFC 2324](https://www.rfc-editor.org/rfc/rfc2324)) coffee pot on
-port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the same source as every other cobolverse
-entry but for one line: it accepts one connection per listener event (the others take up to
-four), as pot-cobol does, which measured faster on a fully loaded server.
+port 8080, written in COBOL: [`pot.cbl`](pot.cbl), adapted from the portable cobolverse server for the native cobasm target. It accepts one
+connection per listener event and keeps the deferred-accept path.
 
 The deferred-accept experiment sets Linux `TCP_DEFER_ACCEPT` to one second on the
 listener. Each newly accepted socket is registered with epoll before a nonblocking
@@ -29,8 +28,17 @@ function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled 
 the Linux system call.
 
 `cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `d914d29`), kept here
-so the image builds on its own. It is built without `--epoll-spin`: on the bench host every
+so the image builds on its own. It is built with `--dense-evaluate --inline-leaves` and without `--epoll-spin`: on the bench host every
 CPU is busy, and polling epoll before sleeping only spent CPU there.
+
+## Compiler and response-path experiment
+
+- `--dense-evaluate` lowers dense, disjoint integer literal WHEN cases to a bounded jump table. Other EVALUATE statements retain ordered checks.
+- `--inline-leaves` expands small leaf PERFORM-once paragraphs at AST level, without external calls, paragraph exits, or recursion; it enables more register allocation around the inlined code.
+- The protocol parser uses exact length-dispatched comparisons for every RFC menu name and all 23 URI schemes. It uses native binary multiply/add for content length and q-value arithmetic instead of repeated addition. Neither parsing nor responses are cached.
+- While parsing each request, positive additions contribute to that request's output length; the existing stable sort is retained. Every 200/406/418/400 is serialized directly into the send buffer from protocol constants and parsed fields. The 406 length is summed anew and each separate name and separator is written anew.
+- The Dockerfile first compares the compiler's default and optimized builds of a generic EVALUATE/PERFORM regression against the expected output. The full protocol and differential suites then validate the published server in CI.
+- Local experiments (not official HttpArena results) found substantially lower parser CPU time and higher 16-request-pipeline throughput. These are different loads on a shared host and do not predict official RPS.
 
 ## Checks
 

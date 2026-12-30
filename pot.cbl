@@ -86,7 +86,7 @@
              10 C-LEN         BINARY-LONG.
              10 C-BUF         PIC X(1024).
       *---------------------------------------------------------------
-      * buffers: what came in, what goes out, one answer's body
+      * buffers: what came in and what goes out
       *---------------------------------------------------------------
        01 WB                  PIC X(16384).
        01 WLEN                BINARY-LONG.
@@ -99,7 +99,6 @@
        01 SPOS                BINARY-LONG.
        01 SLEFT               BINARY-LONG.
        01 NSENT               BINARY-LONG.
-       01 BODY                PIC X(1024).
        01 BLEN                BINARY-LONG.
        01 BPOS                BINARY-LONG.
       *---------------------------------------------------------------
@@ -681,12 +680,7 @@
                    MOVE BYTE-N TO DGT
                    SUBTRACT 48 FROM DGT
       *            CL times 10, plus the digit
-                   MOVE CL TO MV
-                   ADD CL TO CL
-                   ADD CL TO CL
-                   ADD MV TO CL
-                   ADD CL TO CL
-                   ADD DGT TO CL
+                   COMPUTE CL = CL * 10 + DGT
                    ADD 1 TO P
                END-PERFORM
                EXIT PARAGRAPH
@@ -728,14 +722,113 @@
                    EXIT PARAGRAPH
                END-IF
                MOVE "N" TO FOUND-FLAG
-               PERFORM VARYING SI FROM 1 BY 1
-                       UNTIL SI > K-NSCH OR FOUND-FLAG = "Y"
-                   IF SCH-LEN(SI) = SL
-                       IF WB(T1:SL) = SCH-NAME(SI)(1:SL)
+               EVALUATE SL
+                   WHEN 4
+                       IF WB(T1:4) =
+                           "kafe"
                            MOVE "Y" TO FOUND-FLAG
                        END-IF
-                   END-IF
-               END-PERFORM
+                       IF WB(T1:4) =
+                           "kava"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:4) =
+                           "kafo"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:4) =
+                           "kohv"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 5
+                       IF WB(T1:5) =
+                           "kahva"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:5) =
+                           "kaffe"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:5) =
+                           "kahvi"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 6
+                       IF WB(T1:6) =
+                           "koffie"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:6) =
+                           "akeita"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:6) =
+                           "koffee"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:6) =
+                           "coffee"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 8
+                       IF WB(T1:8) =
+                           "%4Baffee"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 9
+                       IF WB(T1:9) =
+                           "caf%C3%E8"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:9) =
+                           "k%C3%A1va"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 15
+                       IF WB(T1:15) =
+                           "q%C3%A6hv%C3%A6"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 18
+                       IF WB(T1:18) =
+                           "%E5%92%96%E5%95%A1"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:18) =
+                           "%EC%BB%A4%ED%94%BC"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 24
+                       IF WB(T1:24) =
+                           "%D9%82%D9%87%D9%88%D8%A9"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:24) =
+                           "%CE%BA%CE%B1%CF%86%CE%AD"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:24) =
+                           "%D0%BA%D0%BE%D1%84%D0%B5"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN 36
+                       IF WB(T1:22) = "%E0%A4%95%E0%A5%8C%E0%"
+                           AND WB(T1 + 22:14)
+                               = "A4%AB%E0%A5%80"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:22) = "%E3%82%B3%E3%83%BC%E3%"
+                           AND WB(T1 + 22:14)
+                               = "83%92%E3%83%BC"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                       IF WB(T1:22) = "%E0%B8%81%E0%B8%B2%E0%"
+                           AND WB(T1 + 22:14)
+                               = "B9%81%E0%B8%9F"
+                           MOVE "Y" TO FOUND-FLAG
+                       END-IF
+                   WHEN OTHER CONTINUE
+               END-EVALUATE
                IF FOUND-FLAG = "N"
                    EXIT PARAGRAPH
                END-IF
@@ -779,8 +872,11 @@
                MOVE HEAD-418 TO OB(OPOS:K-HEAD-418-LEN)
                ADD K-HEAD-418-LEN TO OLEN
                MOVE 15 TO BLEN
-               MOVE TEAPOT-BODY TO BODY(1:15)
-               PERFORM PUT-LENGTH-AND-BODY
+               PERFORM PUT-LENGTH-HEADER
+               MOVE TEAPOT-BODY TO OB(OPOS:15)
+               ADD 15 TO OPOS
+               MOVE OPOS TO OLEN
+               SUBTRACT 1 FROM OLEN
                EXIT PARAGRAPH
            END-IF
            PERFORM PARSE-ADDITIONS
@@ -792,14 +888,20 @@
                MOVE 0 TO BLEN
                PERFORM VARYING KM FROM 1 BY 1 UNTIL KM > 14
                    IF KM > 1
-                       MOVE ", " TO BODY(BLEN + 1:2)
                        ADD 2 TO BLEN
                    END-IF
-                   MOVE MENU-LEN(KM) TO MV
-                   MOVE MENU-NAME(KM)(1:MV) TO BODY(BLEN + 1:MV)
-                   ADD MV TO BLEN
+                   ADD MENU-LEN(KM) TO BLEN
                END-PERFORM
-               PERFORM PUT-LENGTH-AND-BODY
+               PERFORM PUT-LENGTH-HEADER
+               PERFORM VARYING KM FROM 1 BY 1 UNTIL KM > 14
+                   IF KM > 1
+                       MOVE ", " TO OB(OPOS:2)
+                       ADD 2 TO OPOS
+                   END-IF
+                   PERFORM EMIT-MENU-NAME
+               END-PERFORM
+               MOVE OPOS TO OLEN
+               SUBTRACT 1 FROM OLEN
                EXIT PARAGRAPH
            END-IF
            MOVE HEAD-200 TO OB(OPOS:K-HEAD-200-LEN)
@@ -813,12 +915,24 @@
                ADD 13 TO OLEN
            END-IF
            IF STOP-FLAG = "Y"
-               MOVE "stopped" TO BODY(1:7)
                MOVE 7 TO BLEN
+               PERFORM PUT-LENGTH-HEADER
+               MOVE "stopped" TO OB(OPOS:7)
+               ADD 7 TO OPOS
            ELSE
-               PERFORM BREW-BODY
+               IF BLEN = 0
+                   MOVE 5 TO BLEN
+                   PERFORM PUT-LENGTH-HEADER
+                   MOVE "black" TO OB(OPOS:5)
+                   ADD 5 TO OPOS
+               ELSE
+                   PERFORM BREW-ORDER
+                   PERFORM PUT-LENGTH-HEADER
+                   PERFORM EMIT-BREW
+               END-IF
            END-IF
-           PERFORM PUT-LENGTH-AND-BODY.
+           MOVE OPOS TO OLEN
+           SUBTRACT 1 FROM OLEN.
 
        BUILD-BAD.
            MOVE OLEN TO OPOS
@@ -826,11 +940,14 @@
            MOVE HEAD-400 TO OB(OPOS:K-HEAD-400-LEN)
            ADD K-HEAD-400-LEN TO OLEN
            MOVE 11 TO BLEN
-           MOVE BAD-BODY TO BODY(1:11)
-           PERFORM PUT-LENGTH-AND-BODY.
+           PERFORM PUT-LENGTH-HEADER
+           MOVE BAD-BODY TO OB(OPOS:11)
+           ADD 11 TO OPOS
+           MOVE OPOS TO OLEN
+           SUBTRACT 1 FROM OLEN.
 
-      *    CRLF "Content-Length: " BLEN CRLF CRLF BODY(1:BLEN)
-       PUT-LENGTH-AND-BODY.
+      *    write the runtime body length, leaving OPOS at body start
+       PUT-LENGTH-HEADER.
            MOVE OLEN TO OPOS
            ADD 1 TO OPOS
            MOVE HEAD-CL TO OB(OPOS:K-HEAD-CL-LEN)
@@ -861,19 +978,14 @@
            MOVE DIGITS(MV:1) TO OB(OPOS:1)
            ADD 1 TO OPOS
            MOVE HEAD-END TO OB(OPOS:4)
-           ADD 4 TO OPOS
-           IF BLEN > 0
-               MOVE BODY(1:BLEN) TO OB(OPOS:BLEN)
-               ADD BLEN TO OPOS
-           END-IF
-           MOVE OPOS TO OLEN
-           SUBTRACT 1 FROM OLEN.
+           ADD 4 TO OPOS.
 
       *---------------------------------------------------------------
       * Accept-Additions: names, each with an optional ;q= weight
       *---------------------------------------------------------------
        PARSE-ADDITIONS.
            MOVE 0 TO NI
+           MOVE 0 TO BLEN
            MOVE "N" TO OFFMENU-FLAG
            MOVE "N" TO ALC-FLAG
            IF AA-S = 0
@@ -931,17 +1043,61 @@
                    ADD 1 TO P
                END-PERFORM
            END-PERFORM
-      *    look the name up on the menu, by its length first
+      *    dispatch a menu name by length; compare every name byte
            MOVE 0 TO KM
-           IF NL > 0 AND NL <= 13
-               PERFORM VARYING MI FROM 1 BY 1 UNTIL MI > 14 OR KM > 0
-                   IF MENU-LEN(MI) = NL
-                       IF WB(NS:NL) = MENU-NAME(MI)(1:NL)
-                           MOVE MI TO KM
-                       END-IF
+           EVALUATE NL
+               WHEN 3
+                   IF WB(NS:3) = "Rum"
+                       MOVE 12 TO KM
                    END-IF
-               END-PERFORM
-           END-IF
+               WHEN 4
+                   IF WB(NS:4) = "Skim"
+                       MOVE 5 TO KM
+                   END-IF
+               WHEN 5
+                   IF WB(NS:5) = "Cream"
+                       MOVE 1 TO KM
+                   END-IF
+               WHEN 6
+                   IF WB(NS:6) = "Almond"
+                       MOVE 8 TO KM
+                   END-IF
+                   IF WB(NS:6) = "Whisky"
+                       MOVE 11 TO KM
+                   END-IF
+                   IF WB(NS:6) = "Kahlua"
+                       MOVE 13 TO KM
+                   END-IF
+               WHEN 7
+                   IF WB(NS:7) = "Vanilla"
+                       MOVE 7 TO KM
+                   END-IF
+                   IF WB(NS:7) = "Aquavit"
+                       MOVE 14 TO KM
+                   END-IF
+               WHEN 9
+                   IF WB(NS:9) = "Part-Skim"
+                       MOVE 4 TO KM
+                   END-IF
+                   IF WB(NS:9) = "Non-Dairy"
+                       MOVE 6 TO KM
+                   END-IF
+                   IF WB(NS:9) = "Raspberry"
+                       MOVE 9 TO KM
+                   END-IF
+                   IF WB(NS:9) = "Chocolate"
+                       MOVE 10 TO KM
+                   END-IF
+               WHEN 10
+                   IF WB(NS:10) = "Whole-milk"
+                       MOVE 3 TO KM
+                   END-IF
+               WHEN 13
+                   IF WB(NS:13) = "Half-and-half"
+                       MOVE 2 TO KM
+                   END-IF
+               WHEN OTHER CONTINUE
+           END-EVALUATE
            IF KM = 0
                MOVE "Y" TO OFFMENU-FLAG
                EXIT PARAGRAPH
@@ -950,6 +1106,12 @@
                ADD 1 TO NI
                MOVE KM TO IT-M(NI)
                MOVE QV TO IT-Q(NI)
+               IF QV > 0
+                   IF BLEN > 0
+                       ADD 2 TO BLEN
+                   END-IF
+                   ADD MENU-LEN(KM) TO BLEN
+               END-IF
            END-IF
            IF KM >= K-ALC-FIRST AND QV > 0
                MOVE "Y" TO ALC-FLAG
@@ -979,10 +1141,7 @@
                            MOVE BYTE-N TO QD
                            SUBTRACT 48 FROM QD
       *                    the digit times its weight, 100, 10 or 1
-                           PERFORM UNTIL QD < 1
-                               ADD QW TO QV
-                               SUBTRACT 1 FROM QD
-                           END-PERFORM
+                           COMPUTE QV = QV + QW * QD
                            EVALUATE QW
                                WHEN 100 MOVE 10 TO QW
                                WHEN 10  MOVE 1 TO QW
@@ -996,9 +1155,9 @@
 
       *---------------------------------------------------------------
       * the cup: additions with q above 0, heaviest first, equal
-      * weights in the order they were asked for, joined by ", "
+      * equal weights retain request order; no response fragments cached
       *---------------------------------------------------------------
-       BREW-BODY.
+       BREW-ORDER.
            PERFORM VARYING II FROM 2 BY 1 UNTIL II > NI
                MOVE IT-M(II) TO KM
                MOVE IT-Q(II) TO KQ
@@ -1020,23 +1179,66 @@
                END-PERFORM
                MOVE KM TO IT-M(JJ + 1)
                MOVE KQ TO IT-Q(JJ + 1)
-           END-PERFORM
-           MOVE 0 TO BLEN
+           END-PERFORM.
+
+       EMIT-BREW.
+           MOVE OPOS TO BPOS
            PERFORM VARYING II FROM 1 BY 1 UNTIL II > NI
                IF IT-Q(II) > 0
-                   IF BLEN > 0
-                       MOVE ", " TO BODY(BLEN + 1:2)
-                       ADD 2 TO BLEN
+                   IF OPOS > BPOS
+                       MOVE ", " TO OB(OPOS:2)
+                       ADD 2 TO OPOS
                    END-IF
                    MOVE IT-M(II) TO KM
-                   MOVE MENU-LEN(KM) TO MV
-                   IF BLEN + MV <= 1000
-                       MOVE MENU-NAME(KM)(1:MV) TO BODY(BLEN + 1:MV)
-                       ADD MV TO BLEN
-                   END-IF
+                   PERFORM EMIT-MENU-NAME
                END-IF
-           END-PERFORM
-           IF BLEN = 0
-               MOVE "black" TO BODY(1:5)
-               MOVE 5 TO BLEN
-           END-IF.
+           END-PERFORM.
+
+      * Each individual name is a literal protocol value. The selection
+      * and separators are computed afresh for each answer.
+       EMIT-MENU-NAME.
+           EVALUATE KM
+               WHEN 1
+                   MOVE "Cream" TO OB(OPOS:5)
+                   ADD 5 TO OPOS
+               WHEN 2
+                   MOVE "Half-and-half" TO OB(OPOS:13)
+                   ADD 13 TO OPOS
+               WHEN 3
+                   MOVE "Whole-milk" TO OB(OPOS:10)
+                   ADD 10 TO OPOS
+               WHEN 4
+                   MOVE "Part-Skim" TO OB(OPOS:9)
+                   ADD 9 TO OPOS
+               WHEN 5
+                   MOVE "Skim" TO OB(OPOS:4)
+                   ADD 4 TO OPOS
+               WHEN 6
+                   MOVE "Non-Dairy" TO OB(OPOS:9)
+                   ADD 9 TO OPOS
+               WHEN 7
+                   MOVE "Vanilla" TO OB(OPOS:7)
+                   ADD 7 TO OPOS
+               WHEN 8
+                   MOVE "Almond" TO OB(OPOS:6)
+                   ADD 6 TO OPOS
+               WHEN 9
+                   MOVE "Raspberry" TO OB(OPOS:9)
+                   ADD 9 TO OPOS
+               WHEN 10
+                   MOVE "Chocolate" TO OB(OPOS:9)
+                   ADD 9 TO OPOS
+               WHEN 11
+                   MOVE "Whisky" TO OB(OPOS:6)
+                   ADD 6 TO OPOS
+               WHEN 12
+                   MOVE "Rum" TO OB(OPOS:3)
+                   ADD 3 TO OPOS
+               WHEN 13
+                   MOVE "Kahlua" TO OB(OPOS:6)
+                   ADD 6 TO OPOS
+               WHEN 14
+                   MOVE "Aquavit" TO OB(OPOS:7)
+                   ADD 7 TO OPOS
+               WHEN OTHER CONTINUE
+           END-EVALUATE.
