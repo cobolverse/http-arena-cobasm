@@ -9,6 +9,13 @@ port 8080, written in COBOL: [`pot.cbl`](pot.cbl), the same source as every othe
 entry but for one line: it accepts one connection per listener event (the others take up to
 four), as pot-cobol does, which measured faster on a fully loaded server.
 
+The deferred-accept experiment sets Linux `TCP_DEFER_ACCEPT` to one second on the
+listener. Each newly accepted socket is registered with epoll before a nonblocking
+read attempt, letting each request follow the same parser and response builder without
+waiting for another event when incoming data is already available. The option is a
+socket scheduling policy, not a request-specific fast path; a failed option call
+falls back to ordinary listener behavior. No answer or request parse is cached.
+
 ## Status
 
 Builds and passes every hackathon check (437 of 437 locally). Its answers match the GnuCOBOL

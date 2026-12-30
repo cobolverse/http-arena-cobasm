@@ -27,6 +27,7 @@
        01 K-SO-REUSEPORT      BINARY-LONG VALUE 15.
        01 K-IPPROTO-TCP       BINARY-LONG VALUE 6.
        01 K-TCP-NODELAY       BINARY-LONG VALUE 1.
+       01 K-TCP-DEFER-ACCEPT  BINARY-LONG VALUE 9.
        01 K-OPTLEN            BINARY-LONG VALUE 4.
        01 K-ADDRLEN           BINARY-LONG VALUE 16.
        01 K-BACKLOG           BINARY-LONG VALUE 65535.
@@ -346,6 +347,10 @@
            CALL "setsockopt" USING BY VALUE LFD BY VALUE K-IPPROTO-TCP
                 BY VALUE K-TCP-NODELAY BY REFERENCE INT-ONE
                 BY VALUE K-OPTLEN RETURNING RC
+      *    defer accept until the peer has written or the timer ends.
+           CALL "setsockopt" USING BY VALUE LFD BY VALUE K-IPPROTO-TCP
+                BY VALUE K-TCP-DEFER-ACCEPT BY REFERENCE INT-ONE
+                BY VALUE K-OPTLEN RETURNING RC
            CALL "bind" USING BY VALUE LFD BY REFERENCE LISTEN-ADDR
                 BY VALUE K-ADDRLEN RETURNING RC
            IF RC NOT = 0
@@ -394,6 +399,13 @@
                        CALL "epoll_ctl" USING BY VALUE EPFD
                             BY VALUE K-EPOLL-ADD BY VALUE NFD
                             BY REFERENCE EV-IN RETURNING RC
+                       IF RC = 0
+                           MOVE NFD TO SFD
+                           PERFORM SERVE-CONN
+                       ELSE
+                           CALL "close" USING BY VALUE NFD
+                                RETURNING RC
+                       END-IF
                    END-IF
                END-IF
            END-PERFORM.
