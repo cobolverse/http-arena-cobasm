@@ -9,11 +9,17 @@ port 8080, written in COBOL: [`pot.cbl`](pot.cbl), adapted from the portable cob
 connection per listener event and keeps the deferred-accept path.
 
 The deferred-accept experiment sets Linux `TCP_DEFER_ACCEPT` to one second on the
-listener. Each newly accepted socket is registered with epoll before a nonblocking
-read attempt, letting each request follow the same parser and response builder without
-waiting for another event when incoming data is already available. The option is a
-socket scheduling policy, not a request-specific fast path; a failed option call
-falls back to ordinary listener behavior. No answer or request parse is cached.
+listener. Each listener event makes one accept attempt. A newly accepted socket is serviced by a nonblocking read before epoll
+registration. If it remains open, it is added to the level-triggered epoll set; data
+arriving between the read and ADD is still reported. The same parser and response
+builder handle all traffic. A failed option call falls back to ordinary listener
+behavior. No answer or request parse is cached.
+
+If no partial request is pending, the receive syscall writes directly at the start of
+the work buffer. The initial send uses the start of the serialized response buffer;
+offset and remaining-length arithmetic is only needed after a short write. Incomplete
+receives, pipelined requests, positive short writes, errors, and closes retain the
+previous handling.
 
 ## Status
 
@@ -35,6 +41,7 @@ CPU is busy, and polling epoll before sleeping only spent CPU there.
 
 - `--dense-evaluate` lowers dense, disjoint integer literal WHEN cases to a bounded jump table. Other EVALUATE statements retain ordered checks.
 - `--inline-leaves` expands small leaf PERFORM-once paragraphs at AST level, without external calls, paragraph exits, or recursion; it enables more register allocation around the inlined code.
+- Exact header spelling is checked directly in the receive buffer before falling back to full case conversion and comparison; mixed-case HTTP header names remain supported.
 - The protocol parser uses exact length-dispatched comparisons for every RFC menu name and all 23 URI schemes. It uses native binary multiply/add for content length and q-value arithmetic instead of repeated addition. Neither parsing nor responses are cached.
 - While parsing each request, positive additions contribute to that request's output length; the existing stable sort is retained. Every 200/406/418/400 is serialized directly into the send buffer from protocol constants and parsed fields. The 406 length is summed anew and each separate name and separator is written anew.
 - The Dockerfile first compares the compiler's default and optimized builds of a generic EVALUATE/PERFORM regression against the expected output. The full protocol and differential suites then validate the published server in CI.

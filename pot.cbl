@@ -68,12 +68,12 @@
        01 CX                  BINARY-LONG.
        01 NEV                 BINARY-LONG.
        01 EI                  BINARY-LONG.
-       01 AK                  BINARY-LONG.
        01 NCPU                BINARY-LONG.
        01 WI                  BINARY-LONG.
        01 MI                  BINARY-LONG.
        01 MV                  BINARY-LONG.
        01 MR                  BINARY-LONG.
+       01 CONN-LIVE           PIC X.
        01 CHILD-FLAG          PIC X VALUE "N".
           88 IS-CHILD         VALUE "Y".
        01 RUN-FLAG            PIC X VALUE "Y".
@@ -379,35 +379,31 @@
            END-PERFORM.
 
        ACCEPT-SOME.
-           MOVE 0 TO AK
-           PERFORM UNTIL AK >= 1
-               CALL "accept4" USING BY VALUE LFD BY VALUE K-ZERO
-                    BY VALUE K-ZERO BY VALUE K-NONBLOCK
-                    RETURNING NFD
-               IF NFD < 0
-                   MOVE 4 TO AK
+           CALL "accept4" USING BY VALUE LFD BY VALUE K-ZERO
+                BY VALUE K-ZERO BY VALUE K-NONBLOCK
+                RETURNING NFD
+           IF NFD >= 0
+               IF NFD >= K-MAXFD
+                   CALL "close" USING BY VALUE NFD RETURNING RC
                ELSE
-                   ADD 1 TO AK
-                   IF NFD >= K-MAXFD
-                       CALL "close" USING BY VALUE NFD RETURNING RC
-                   ELSE
-                       MOVE NFD TO CX
-                       ADD 1 TO CX
-                       MOVE 0 TO C-LEN(CX)
+                   MOVE NFD TO CX
+                   ADD 1 TO CX
+                   MOVE 0 TO C-LEN(CX)
+      *            read before registration, then level-triggered ADD.
+                   MOVE "Y" TO CONN-LIVE
+                   MOVE NFD TO SFD
+                   PERFORM SERVE-CONN
+                   IF CONN-LIVE = "Y"
                        MOVE NFD TO EVI-FD
                        CALL "epoll_ctl" USING BY VALUE EPFD
                             BY VALUE K-EPOLL-ADD BY VALUE NFD
                             BY REFERENCE EV-IN RETURNING RC
-                       IF RC = 0
-                           MOVE NFD TO SFD
-                           PERFORM SERVE-CONN
-                       ELSE
-                           CALL "close" USING BY VALUE NFD
-                                RETURNING RC
+                       IF RC NOT = 0
+                           PERFORM CLOSE-CONN
                        END-IF
                    END-IF
                END-IF
-           END-PERFORM.
+           END-IF.
 
        SERVE-CONN.
            MOVE SFD TO CX
@@ -419,15 +415,20 @@
                EXIT PARAGRAPH
            END-IF
            MOVE C-LEN(CX) TO WLEN
-           IF WLEN > 0
+           IF WLEN = 0
+               CALL "recv" USING BY VALUE SFD BY REFERENCE WB
+                    BY VALUE K-WB-SIZE BY VALUE K-ZERO
+                    RETURNING NREAD
+           ELSE
                MOVE C-BUF(CX)(1:WLEN) TO WB(1:WLEN)
+               MOVE K-WB-SIZE TO AVAIL
+               SUBTRACT WLEN FROM AVAIL
+               MOVE WLEN TO WPOS
+               ADD 1 TO WPOS
+               CALL "recv" USING BY VALUE SFD
+                    BY REFERENCE WB(WPOS:AVAIL)
+                    BY VALUE AVAIL BY VALUE K-ZERO RETURNING NREAD
            END-IF
-           MOVE K-WB-SIZE TO AVAIL
-           SUBTRACT WLEN FROM AVAIL
-           MOVE WLEN TO WPOS
-           ADD 1 TO WPOS
-           CALL "recv" USING BY VALUE SFD BY REFERENCE WB(WPOS:AVAIL)
-                BY VALUE AVAIL BY VALUE K-ZERO RETURNING NREAD
            IF NREAD > 0
                ADD NREAD TO WLEN
                PERFORM ANSWER-ALL
@@ -440,6 +441,7 @@
            END-IF.
 
        CLOSE-CONN.
+           MOVE "N" TO CONN-LIVE
            CALL "close" USING BY VALUE SFD RETURNING RC
            MOVE 0 TO C-LEN(CX).
 
@@ -492,22 +494,34 @@
            END-IF.
 
        SEND-OUT.
-           MOVE 1 TO SPOS
-           PERFORM UNTIL SPOS > OLEN
-               MOVE OLEN TO SLEFT
-               SUBTRACT SPOS FROM SLEFT
-               ADD 1 TO SLEFT
-               CALL "send" USING BY VALUE SFD
-                    BY REFERENCE OB(SPOS:SLEFT) BY VALUE SLEFT
-                    BY VALUE K-NOSIGNAL RETURNING NSENT
-               IF NSENT > 0
-                   ADD NSENT TO SPOS
-               ELSE
-                   MOVE "Y" TO CLOSE-FLAG
-                   MOVE OLEN TO SPOS
+      *    Most writes finish in one syscall; only a positive short
+      *    write needs offset and remaining-length arithmetic.
+           CALL "send" USING BY VALUE SFD BY REFERENCE OB
+                BY VALUE OLEN BY VALUE K-NOSIGNAL RETURNING NSENT
+           IF NSENT < 1
+               MOVE "Y" TO CLOSE-FLAG
+           ELSE
+               IF NSENT < OLEN
+                   MOVE NSENT TO SPOS
                    ADD 1 TO SPOS
+                   PERFORM UNTIL SPOS > OLEN
+                       MOVE OLEN TO SLEFT
+                       SUBTRACT SPOS FROM SLEFT
+                       ADD 1 TO SLEFT
+                       CALL "send" USING BY VALUE SFD
+                            BY REFERENCE OB(SPOS:SLEFT)
+                            BY VALUE SLEFT BY VALUE K-NOSIGNAL
+                            RETURNING NSENT
+                       IF NSENT > 0
+                           ADD NSENT TO SPOS
+                       ELSE
+                           MOVE "Y" TO CLOSE-FLAG
+                           MOVE OLEN TO SPOS
+                           ADD 1 TO SPOS
+                       END-IF
+                   END-PERFORM
                END-IF
-           END-PERFORM
+           END-IF
            MOVE 0 TO OLEN.
 
       *---------------------------------------------------------------
@@ -642,8 +656,8 @@
            ADD 1 TO H.
 
        HEADER-ADDITIONS.
-           MOVE WB(H:17) TO HN
-           IF HN NOT = "Accept-Additions:"
+           IF WB(H:17) NOT = "Accept-Additions:"
+               MOVE WB(H:17) TO HN
                INSPECT HN CONVERTING "abcdefghijklmnopqrstuvwxyz"
                                   TO "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
                IF HN NOT = "ACCEPT-ADDITIONS:"
@@ -655,47 +669,57 @@
            MOVE LE TO AA-E.
 
        HEADER-C.
-      *    the usual spellings first, then any case
+      *    Exact spelling is the common fast path; mixed case falls
+      *    back to COBOL's full case conversion and exact comparison.
            IF WB(H:13) = "Content-Type:"
                EXIT PARAGRAPH
            END-IF
            IF WB(H:15) = "Content-Length:"
-               MOVE "CONTENT-LENGTH:" TO HN
-           ELSE
-               MOVE WB(H:15) TO HN
-               INSPECT HN CONVERTING "abcdefghijklmnopqrstuvwxyz"
-                                  TO "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-           END-IF
-           IF HN(1:15) = "CONTENT-LENGTH:"
-               MOVE H TO P
-               ADD 15 TO P
-               PERFORM UNTIL P > LE
-                   OR (WB(P:1) NOT = SPACE AND WB(P:1) NOT = TAB-CHAR)
-                   ADD 1 TO P
-               END-PERFORM
-               MOVE 0 TO CL
-               PERFORM UNTIL P > LE
-                   OR WB(P:1) < "0" OR WB(P:1) > "9"
-                   MOVE WB(P:1) TO BYTE-X
-                   MOVE BYTE-N TO DGT
-                   SUBTRACT 48 FROM DGT
-      *            CL times 10, plus the digit
-                   COMPUTE CL = CL * 10 + DGT
-                   ADD 1 TO P
-               END-PERFORM
+               PERFORM HEADER-LENGTH
                EXIT PARAGRAPH
            END-IF
-           IF LL >= 16 AND HN(1:11) = "CONNECTION:"
-               MOVE H TO P
-               ADD 11 TO P
-               PERFORM UNTIL P > LE
-                   OR (WB(P:1) NOT = SPACE AND WB(P:1) NOT = TAB-CHAR)
-                   ADD 1 TO P
-               END-PERFORM
-               IF P <= LE
-                   IF WB(P:1) = "c" OR WB(P:1) = "C"
-                       MOVE "Y" TO CLOSE-FLAG
-                   END-IF
+           IF LL >= 16 AND WB(H:11) = "Connection:"
+               PERFORM HEADER-CONNECTION
+               EXIT PARAGRAPH
+           END-IF
+           MOVE WB(H:15) TO HN
+           INSPECT HN CONVERTING "abcdefghijklmnopqrstuvwxyz"
+                              TO "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+           IF HN(1:15) = "CONTENT-LENGTH:"
+               PERFORM HEADER-LENGTH
+           ELSE
+               IF LL >= 16 AND HN(1:11) = "CONNECTION:"
+                   PERFORM HEADER-CONNECTION
+               END-IF
+           END-IF.
+
+       HEADER-LENGTH.
+           MOVE H TO P
+           ADD 15 TO P
+           PERFORM UNTIL P > LE
+               OR (WB(P:1) NOT = SPACE AND WB(P:1) NOT = TAB-CHAR)
+               ADD 1 TO P
+           END-PERFORM
+           MOVE 0 TO CL
+           PERFORM UNTIL P > LE
+               OR WB(P:1) < "0" OR WB(P:1) > "9"
+               MOVE WB(P:1) TO BYTE-X
+               MOVE BYTE-N TO DGT
+               SUBTRACT 48 FROM DGT
+               COMPUTE CL = CL * 10 + DGT
+               ADD 1 TO P
+           END-PERFORM.
+
+       HEADER-CONNECTION.
+           MOVE H TO P
+           ADD 11 TO P
+           PERFORM UNTIL P > LE
+               OR (WB(P:1) NOT = SPACE AND WB(P:1) NOT = TAB-CHAR)
+               ADD 1 TO P
+           END-PERFORM
+           IF P <= LE
+               IF WB(P:1) = "c" OR WB(P:1) = "C"
+                   MOVE "Y" TO CLOSE-FLAG
                END-IF
            END-IF.
 
