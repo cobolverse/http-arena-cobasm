@@ -1713,6 +1713,14 @@ class Gen:
     def g_exit_para(self, st):
         self.e("jmp %s" % self.para_end)
 
+    def g_inlined(self, st):
+        """A performed paragraph with an independent EXIT PARAGRAPH scope."""
+        save, loops = self.para_end, self.loops
+        self.para_end, self.loops = self.new("inline_end"), []
+        self.gen_stmts(st["body"])
+        self.label(self.para_end)
+        self.para_end, self.loops = save, loops
+
     def g_exit_perform(self, st):
         if not self.loops:
             raise self.err("EXIT PERFORM outside an inline PERFORM")
@@ -2444,12 +2452,13 @@ class Gen:
         writes = {}
         ok = [True]
 
-        def walk(x):
+        def walk(x, local_exit=False):
             if isinstance(x, dict):
                 if "item" in x and "subs" in x:
                     refs.append(x)
                 op = x.get("op")
-                if op in (self.LEAVES if leaves is None else leaves) or \
+                if (op in (self.LEAVES if leaves is None else leaves) and
+                        not (local_exit and op == "exit_para")) or \
                         (op == "perform" and x.get("target")):
                     ok[0] = False
                 for key in ("dst", "var", "rem"):
@@ -2459,14 +2468,14 @@ class Gen:
                             writes[r["item"]] = writes.get(r["item"], 0) + 1
                 for k, v in x.items():
                     if k not in ("fn", "line"):
-                        walk(v)
+                        walk(v, local_exit or op == "inlined")
             elif isinstance(x, (list, tuple)):
                 if len(x) == 3 and x[0] == "cond" and isinstance(x[1], CondName):
                     refs.append({"item": x[1].parent, "subs": x[2], "rs": None})
-                    walk(x[2])
+                    walk(x[2], local_exit)
                     return
                 for v in x:
-                    walk(v)
+                    walk(v, local_exit)
             elif isinstance(x, CondName):
                 pass
 
@@ -3071,6 +3080,53 @@ def inline_leaf_paragraphs(p, max_statements=24):
                for name, body, line, sec in p.paras]
 
 
+def inline_single_use_paragraphs(p, max_statements=220):
+    """Inline bounded single-site PERFORM-once paragraphs without recursion.
+
+    Keep original paragraph bodies, including any fall-through entry.
+    A dedicated AST scope preserves EXIT PARAGRAPH and EXIT PERFORM.
+    """
+    def walk(x):
+        if isinstance(x, dict):
+            yield x
+            for v in x.values():
+                yield from walk(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                yield from walk(v)
+    bodies = {name: body for name, body, _, _ in p.paras if body is not None}
+    uses, edges = {}, {}
+    for name, body in bodies.items():
+        edges[name] = set()
+        for st in walk(body):
+            if st.get("op") == "perform" and st.get("target"):
+                target = st["target"]
+                uses.setdefault(target, []).append(st["kind"])
+                edges[name].add(target)
+    def recursive(node, seen):
+        if node not in bodies:
+            return True  # unknown/section target: keep out of line
+        if node in seen:
+            return True
+        return any(recursive(t, seen | {node}) for t in edges[node])
+    selected = {name for name, body in bodies.items()
+                if uses.get(name) == ["once"]
+                and 0 < sum("op" in st for st in walk(body)) <= max_statements
+                and not any(st.get("op") in ("call", "stop") for st in walk(body))
+                and not recursive(name, set())}
+    def transform(x):
+        if isinstance(x, dict):
+            if x.get("op") == "perform" and x.get("kind") == "once" and x.get("target") in selected:
+                return {"op": "inlined", "body": transform(bodies[x["target"]]), "line": x.get("line")}
+            return {k: transform(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [transform(v) for v in x]
+        if isinstance(x, tuple):
+            return tuple(transform(v) for v in x)
+        return x
+    p.paras = [(name, transform(body), line, sec) for name, body, line, sec in p.paras]
+
+
 def compile_source(text, free=False, opts=None):
     lines = read_source(text, free)
     toks = tokenize(lines)
@@ -3080,6 +3136,8 @@ def compile_source(text, free=False, opts=None):
     find_constants(p, image)
     if opts and opts.get("inline_leaves"):
         inline_leaf_paragraphs(p)
+    if opts and opts.get("inline_single_use"):
+        inline_single_use_paragraphs(p)
     g = Gen(p, size, image, opts)
     return g.generate()
 
@@ -3096,12 +3154,13 @@ def main(argv=None):
                     help="lower dense integer EVALUATE to bounded jump tables")
     ap.add_argument("--inline-leaves", action="store_true",
                     help="inline small leaf PERFORM paragraphs")
+    ap.add_argument("--inline-single-use", action="store_true", help="inline bounded nonrecursive single-site PERFORM-once paragraphs")
     ap.add_argument("--version", action="version", version="cobasm " + __version__)
     a = ap.parse_args(argv)
     with open(a.source, encoding="latin-1") as f:
         text = f.read()
     try:
-        asm = compile_source(text, a.free, {"epoll_spin": a.epoll_spin, "dense_evaluate": a.dense_evaluate, "inline_leaves": a.inline_leaves})
+        asm = compile_source(text, a.free, {"epoll_spin": a.epoll_spin, "dense_evaluate": a.dense_evaluate, "inline_leaves": a.inline_leaves, "inline_single_use": a.inline_single_use})
     except CobolError as ex:
         where = ":%d" % ex.line if ex.line else ""
         print("%s%s: error: %s" % (a.source, where, ex), file=sys.stderr)

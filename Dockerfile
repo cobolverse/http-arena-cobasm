@@ -8,10 +8,10 @@ WORKDIR /src
 COPY cobasm.py pot.cbl ./
 COPY tests/compiler-opt.cbl tests/compiler-opt.expected ./
 RUN python3 cobasm.py compiler-opt.cbl -o opt-default \
- && python3 cobasm.py --dense-evaluate --inline-leaves compiler-opt.cbl -o opt-tuned \
+ && python3 cobasm.py --dense-evaluate --inline-leaves --inline-single-use compiler-opt.cbl -o opt-tuned \
  && ./opt-default > default.actual && ./opt-tuned > tuned.actual \
  && cmp compiler-opt.expected default.actual && cmp compiler-opt.expected tuned.actual \
- && python3 cobasm.py --dense-evaluate --inline-leaves pot.cbl -o pot
+ && python3 cobasm.py --dense-evaluate --inline-leaves --inline-single-use pot.cbl -o pot
 
 FROM scratch
 COPY --from=build /src/pot /pot

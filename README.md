@@ -28,13 +28,15 @@ function in `pot.cbl` (`socket`, `recv`, `epoll_wait`, `fork`, ...) is compiled 
 the Linux system call.
 
 `cobasm.py` is a copy of the compiler from `cobolverse/cobasm` (commit `d914d29`), kept here
-so the image builds on its own. It is built with `--dense-evaluate --inline-leaves` and without `--epoll-spin`: on the bench host every
+so the image builds on its own. It is built with `--dense-evaluate --inline-leaves --inline-single-use` and without `--epoll-spin`: on the bench host every
 CPU is busy, and polling epoll before sleeping only spent CPU there.
 
 ## Compiler and response-path experiment
 
 - `--dense-evaluate` lowers dense, disjoint integer literal WHEN cases to a bounded jump table. Other EVALUATE statements retain ordered checks.
 - `--inline-leaves` expands small leaf PERFORM-once paragraphs at AST level, without external calls, paragraph exits, or recursion; it enables more register allocation around the inlined code.
+- `--inline-single-use` expands bounded nonrecursive PERFORM-once paragraphs at a single source call site. A dedicated inline scope preserves EXIT PARAGRAPH and EXIT PERFORM; register allocation may keep counters live across the inlined code. It leaves external CALLs and STOP RUN out of line and retains the original paragraph for fall-through.
+- The per-descriptor retained-input lengths are in a compact binary table separate from the larger partial-data buffer table, avoiding wide-stride address arithmetic on every receive. No per-request state is cached between unrelated connections.
 - The protocol parser uses exact length-dispatched comparisons for every RFC menu name and all 23 URI schemes. It uses native binary multiply/add for content length and q-value arithmetic instead of repeated addition. Neither parsing nor responses are cached.
 - While parsing each request, positive additions contribute to that request's output length; the existing stable sort is retained. Every 200/406/418/400 is serialized directly into the send buffer from protocol constants and parsed fields. The 406 length is summed anew and each separate name and separator is written anew.
 - The Dockerfile first compares the compiler's default and optimized builds of a generic EVALUATE/PERFORM regression against the expected output. The full protocol and differential suites then validate the published server in CI.

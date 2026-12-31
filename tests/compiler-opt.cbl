@@ -6,6 +6,7 @@
        01 V BINARY-LONG.
        01 I BINARY-LONG.
        01 J BINARY-LONG.
+       01 K BINARY-LONG.
        PROCEDURE DIVISION.
        MAIN-PARA.
            PERFORM VARYING N FROM -5 BY 1 UNTIL N > 8
@@ -44,6 +45,15 @@
                PERFORM EARLY-RETURN
            END-PERFORM
            DISPLAY V
+           MOVE 0 TO V
+           PERFORM VARYING I FROM 1 BY 1 UNTIL I > 8
+               PERFORM ONE-CALL
+               ADD 100 TO V
+           END-PERFORM
+           DISPLAY V
+           PERFORM TWICE-CALL
+           PERFORM TWICE-CALL
+           DISPLAY V
            STOP RUN.
        LEAF-INCR.
            ADD I TO V.
@@ -59,3 +69,20 @@
                EXIT PARAGRAPH
            END-IF
            ADD 100 TO V.
+       ONE-CALL.
+           PERFORM VARYING J FROM 1 BY 1 UNTIL J > 5
+               IF J > I
+                   EXIT PARAGRAPH
+               END-IF
+               PERFORM INNER-CALL
+               ADD 1 TO V
+           END-PERFORM.
+       INNER-CALL.
+           PERFORM VARYING K FROM 1 BY 1 UNTIL K > 5
+               IF K = 3
+                   EXIT PERFORM
+               END-IF
+               ADD 10 TO V
+           END-PERFORM.
+       TWICE-CALL.
+           ADD 7 TO V.

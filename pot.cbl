@@ -81,10 +81,10 @@
       *---------------------------------------------------------------
       * connections: what is left of a request that is still coming
       *---------------------------------------------------------------
-       01 CONNS.
-          05 CONN OCCURS 8192.
-             10 C-LEN         BINARY-LONG.
-             10 C-BUF         PIC X(1024).
+       01 CONN-LENGTHS.
+          05 C-LEN           BINARY-LONG OCCURS 8192.
+       01 CONN-BUFFERS.
+          05 C-BUF           PIC X(1024) OCCURS 8192.
       *---------------------------------------------------------------
       * buffers: what came in and what goes out
       *---------------------------------------------------------------
